@@ -27,3 +27,8 @@ dist/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# TypeScript chat app
+node_modules/
+web-dist/
+server-dist/
