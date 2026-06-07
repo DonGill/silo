@@ -1,14 +1,31 @@
-import type { Message, Settings } from "./types";
+import type { Memory, MemoryKind, Message, Settings } from "./types";
 
 type ModelList = {
   data?: Array<{ id: string }>;
 };
 
+type ApiError = {
+  error?: { message?: string };
+};
+
+type Health = {
+  connected: boolean;
+  memoryConnected?: boolean;
+  apiVersion?: number;
+};
+
+export async function getHealth(): Promise<Health> {
+  const response = await fetch("/api/health");
+  const body = await readJson<Health & ApiError>(response, "health check");
+  if (!response.ok) {
+    throw new Error(body.error?.message ?? `Health check failed (${response.status})`);
+  }
+  return body;
+}
+
 export async function listModels(): Promise<string[]> {
   const response = await fetch("/api/models");
-  const body = (await response.json()) as ModelList & {
-    error?: { message?: string };
-  };
+  const body = await readJson<ModelList & ApiError>(response, "model list");
   if (!response.ok) {
     throw new Error(body.error?.message ?? "Could not load models");
   }
@@ -19,6 +36,7 @@ export async function streamChat(
   messages: Message[],
   settings: Settings,
   onToken: (token: string) => void,
+  onMemories: (memories: Memory[]) => void,
   signal: AbortSignal,
 ): Promise<void> {
   const response = await fetch("/api/chat", {
@@ -38,9 +56,9 @@ export async function streamChat(
   });
 
   if (!response.ok || !response.body) {
-    const body = (await response.json().catch(() => ({}))) as {
-      error?: { message?: string };
-    };
+    const body = await readJson<ApiError>(response, "chat response").catch(
+      (): ApiError => ({}),
+    );
     throw new Error(body.error?.message ?? `Chat request failed (${response.status})`);
   }
 
@@ -62,8 +80,14 @@ export async function streamChat(
       if (!data || data === "[DONE]") continue;
       try {
         const event = JSON.parse(data) as {
+          type?: string;
+          memories?: Memory[];
           choices?: Array<{ delta?: { content?: string } }>;
         };
+        if (event.type === "memories") {
+          onMemories(event.memories ?? []);
+          continue;
+        }
         const token = event.choices?.[0]?.delta?.content;
         if (token) onToken(token);
       } catch {
@@ -71,4 +95,81 @@ export async function streamChat(
       }
     }
   }
+}
+
+export async function listMemories(): Promise<Memory[]> {
+  const response = await fetch("/api/memories");
+  const body = await readJson<{
+    memories?: Memory[];
+    error?: { message?: string };
+  }>(response, "memory list");
+  if (!response.ok) throw new Error(body.error?.message ?? "Could not load memories");
+  return body.memories ?? [];
+}
+
+export async function createMemory(input: {
+  content: string;
+  kind: MemoryKind;
+  source_type: string;
+  source_id?: string;
+  conversation_id?: string;
+}): Promise<Memory> {
+  return memoryMutation("/api/memories", "POST", input);
+}
+
+export async function supersedeMemory(
+  memoryId: string,
+  input: { content: string; kind: MemoryKind },
+): Promise<Memory> {
+  return memoryMutation(
+    `/api/memories/${encodeURIComponent(memoryId)}/supersede`,
+    "POST",
+    { ...input, source_type: "manual" },
+  );
+}
+
+export async function deleteMemory(memoryId: string): Promise<void> {
+  const response = await fetch(`/api/memories/${encodeURIComponent(memoryId)}`, {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    const body = await readJson<ApiError>(response, "memory deletion").catch(
+      (): ApiError => ({}),
+    );
+    throw new Error(body.error?.message ?? "Could not delete memory");
+  }
+}
+
+async function memoryMutation(
+  url: string,
+  method: "POST",
+  body: object,
+): Promise<Memory> {
+  const response = await fetch(url, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const result = await readJson<Memory & ApiError>(response, "memory update");
+  if (!response.ok) throw new Error(result.error?.message ?? "Memory update failed");
+  return result;
+}
+
+async function readJson<T>(response: Response, operation: string): Promise<T> {
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().includes("application/json")) {
+    const detail = (await response.text()).replace(/\s+/g, " ").trim().slice(0, 120);
+    const staleServer =
+      response.url.includes("/api/") &&
+      (contentType.includes("text/html") || detail.startsWith("<!doctype"));
+    if (staleServer) {
+      throw new Error(
+        "The Silo backend is out of date. Stop the running server and restart `npm.cmd run dev`.",
+      );
+    }
+    throw new Error(
+      `${operation} returned ${contentType || "an unknown content type"} instead of JSON.`,
+    );
+  }
+  return (await response.json()) as T;
 }

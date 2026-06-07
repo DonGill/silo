@@ -22,6 +22,10 @@ npm.cmd run dev
 
 Open `http://127.0.0.1:5173`.
 
+Restart `npm.cmd run dev` after pulling or building changes to the Node server.
+The browser UI can update from disk while an older Node process is still
+running, but new API routes do not exist until that process is restarted.
+
 Set `LLAMA_BASE_URL` if llama.cpp is somewhere other than
 `http://127.0.0.1:8080/v1`.
 
@@ -29,7 +33,9 @@ Set `LLAMA_BASE_URL` if llama.cpp is somewhere other than
 
 - Conversation history and settings are stored in browser local storage.
 - The Node server owns model access and streaming.
-- The existing Python/Chroma code remains independent and can become a memory
-  retrieval service.
+- Explicit memories live in the `memory_ledger` Chroma collection.
+- The Node server starts a loopback-only Python memory service on port `3002`.
+- Memory corrections supersede earlier records rather than silently rewriting
+  them. Deletion removes the selected record and its vector.
 - Reminders should be persisted as structured records with a scheduler, not
   inferred from chat history.

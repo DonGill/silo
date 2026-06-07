@@ -1,12 +1,20 @@
 import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
-import { listModels, streamChat } from "./api";
+import {
+  createMemory,
+  deleteMemory,
+  getHealth,
+  listMemories,
+  listModels,
+  streamChat,
+  supersedeMemory,
+} from "./api";
 import {
   loadConversations,
   loadSettings,
   saveConversations,
   saveSettings,
 } from "./storage";
-import type { Conversation, Message, Settings } from "./types";
+import type { Conversation, Memory, MemoryKind, Message, Settings } from "./types";
 
 function createConversation(): Conversation {
   const now = new Date().toISOString();
@@ -27,6 +35,12 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showMemories, setShowMemories] = useState(false);
+  const [memories, setMemories] = useState<Memory[]>([]);
+  const [memoryDraft, setMemoryDraft] = useState("");
+  const [memoryKind, setMemoryKind] = useState<MemoryKind>("fact");
+  const [editingMemoryId, setEditingMemoryId] = useState("");
+  const [memoryError, setMemoryError] = useState("");
   const [status, setStatus] = useState("Connecting...");
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -43,17 +57,42 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    listModels()
-      .then((availableModels) => {
+    Promise.all([getHealth(), listModels()])
+      .then(([health, availableModels]) => {
         setModels(availableModels);
         setSettings((current) => ({
           ...current,
           model: current.model || availableModels[0] || "",
         }));
-        setStatus(availableModels.length ? "Local model ready" : "No model loaded");
+        if (health.apiVersion !== 2) {
+          setStatus("Restart Silo server");
+          setMemoryError(
+            "The Silo backend is out of date. Stop the running server and restart `npm.cmd run dev`.",
+          );
+        } else if (!health.memoryConnected) {
+          setStatus("Memory service offline");
+          setMemoryError("The local memory service did not start.");
+        } else {
+          setStatus(availableModels.length ? "Local model ready" : "No model loaded");
+        }
       })
       .catch(() => setStatus("llama.cpp offline"));
+    void refreshMemories();
   }, []);
+
+  async function refreshMemories() {
+    try {
+      setMemories(await listMemories());
+      setMemoryError("");
+    } catch (error) {
+      setMemoryError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function openMemories() {
+    setShowMemories(true);
+    await refreshMemories();
+  }
 
   function newConversation() {
     const conversation = createConversation();
@@ -127,6 +166,22 @@ export default function App() {
             ),
           );
         },
+        (retrievedMemories) => {
+          setConversations((current) =>
+            current.map((item) =>
+              item.id === conversation!.id
+                ? {
+                    ...item,
+                    messages: item.messages.map((message) =>
+                      message.id === assistantMessage.id
+                        ? { ...message, memories: retrievedMemories }
+                        : message,
+                    ),
+                  }
+                : item,
+            ),
+          );
+        },
         controller.signal,
       );
     } catch (error) {
@@ -167,6 +222,64 @@ export default function App() {
     }
   }
 
+  async function rememberMessage(message: Message) {
+    if (!active) return;
+    try {
+      const memory = await createMemory({
+        content: message.content,
+        kind: "fact",
+        source_type: "chat",
+        source_id: message.id,
+        conversation_id: active.id,
+      });
+      setMemories((current) => [memory, ...current]);
+      setMemoryError("");
+    } catch (error) {
+      setMemoryError(error instanceof Error ? error.message : String(error));
+      setShowMemories(true);
+    }
+  }
+
+  async function saveMemory(event: FormEvent) {
+    event.preventDefault();
+    const content = memoryDraft.trim();
+    if (!content) return;
+    try {
+      const memory = editingMemoryId
+        ? await supersedeMemory(editingMemoryId, { content, kind: memoryKind })
+        : await createMemory({
+            content,
+            kind: memoryKind,
+            source_type: "manual",
+          });
+      setMemories((current) => [
+        memory,
+        ...current.filter((item) => item.memory_id !== editingMemoryId),
+      ]);
+      setMemoryDraft("");
+      setEditingMemoryId("");
+      setMemoryKind("fact");
+      setMemoryError("");
+    } catch (error) {
+      setMemoryError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function beginCorrection(memory: Memory) {
+    setEditingMemoryId(memory.memory_id);
+    setMemoryDraft(memory.content);
+    setMemoryKind(memory.kind);
+  }
+
+  async function removeMemory(memoryId: string) {
+    try {
+      await deleteMemory(memoryId);
+      await refreshMemories();
+    } catch (error) {
+      setMemoryError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   return (
     <main className="shell">
       <aside className="sidebar">
@@ -196,14 +309,17 @@ export default function App() {
                 aria-label={`Delete ${conversation.title}`}
                 onClick={() => deleteConversation(conversation.id)}
               >
-                ×
+                Delete
               </button>
             </div>
           ))}
         </nav>
 
         <div className="sidebar-footer">
-          <button onClick={() => setShowSettings(true)}>Settings</button>
+          <div>
+            <button onClick={() => void openMemories()}>Memories</button>
+            <button onClick={() => setShowSettings(true)}>Settings</button>
+          </div>
           <span className={status === "Local model ready" ? "online" : ""}>{status}</span>
         </div>
       </aside>
@@ -211,7 +327,7 @@ export default function App() {
       <section className="chat">
         <header>
           <div>
-            <p className="eyebrow">PRIVATE · ON DEVICE</p>
+            <p className="eyebrow">PRIVATE / ON DEVICE</p>
             <h1>{active?.title ?? "What are we thinking about?"}</h1>
           </div>
           <button className="settings-button" onClick={() => setShowSettings(true)}>
@@ -242,6 +358,35 @@ export default function App() {
                 </div>
                 <div className="message-content">
                   {message.content || <span className="typing">Thinking</span>}
+                  {message.role === "user" && message.content && (
+                    <button
+                      className="remember-button"
+                      disabled={memories.some(
+                        (memory) => memory.source_id === message.id,
+                      )}
+                      onClick={() => void rememberMessage(message)}
+                    >
+                      {memories.some((memory) => memory.source_id === message.id)
+                        ? "Remembered"
+                        : "Remember this"}
+                    </button>
+                  )}
+                  {message.role === "assistant" &&
+                    message.memories &&
+                    message.memories.length > 0 && (
+                      <div className="memory-citations">
+                        <span>Used local memory</span>
+                        {message.memories.map((memory) => (
+                          <button
+                            key={memory.memory_id}
+                            title={memory.content}
+                            onClick={() => void openMemories()}
+                          >
+                            {memory.kind}: {memory.content}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                 </div>
               </article>
             ))
@@ -268,7 +413,7 @@ export default function App() {
               aria-label="Stop generating"
               onClick={() => abortRef.current?.abort()}
             >
-              ■
+              Stop
             </button>
           ) : (
             <button
@@ -277,10 +422,10 @@ export default function App() {
               disabled={!draft.trim() || !settings.model}
               aria-label="Send message"
             >
-              ↑
+              Send
             </button>
           )}
-          <p>Enter to send · Shift + Enter for a new line</p>
+          <p>Enter to send / Shift + Enter for a new line</p>
         </form>
       </section>
 
@@ -292,7 +437,7 @@ export default function App() {
                 <p className="eyebrow">RUNTIME</p>
                 <h2>Chat settings</h2>
               </div>
-              <button onClick={() => setShowSettings(false)}>×</button>
+              <button onClick={() => setShowSettings(false)}>Close</button>
             </div>
 
             <label>
@@ -345,6 +490,87 @@ export default function App() {
             <button className="done" onClick={() => setShowSettings(false)}>
               Done
             </button>
+          </section>
+        </div>
+      )}
+
+      {showMemories && (
+        <div className="modal-backdrop" onMouseDown={() => setShowMemories(false)}>
+          <section
+            className="modal memory-modal"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <div className="modal-heading">
+              <div>
+                <p className="eyebrow">LOCAL LEDGER</p>
+                <h2>Memories</h2>
+              </div>
+              <button onClick={() => setShowMemories(false)}>Close</button>
+            </div>
+
+            <form className="memory-form" onSubmit={saveMemory}>
+              <select
+                aria-label="Memory kind"
+                value={memoryKind}
+                onChange={(event) => setMemoryKind(event.target.value as MemoryKind)}
+              >
+                <option value="fact">Fact</option>
+                <option value="preference">Preference</option>
+                <option value="event">Event</option>
+                <option value="relationship">Relationship</option>
+                <option value="instruction">Instruction</option>
+              </select>
+              <textarea
+                rows={3}
+                placeholder="Add something Silo should remember..."
+                value={memoryDraft}
+                onChange={(event) => setMemoryDraft(event.target.value)}
+              />
+              <div className="memory-form-actions">
+                {editingMemoryId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingMemoryId("");
+                      setMemoryDraft("");
+                    }}
+                  >
+                    Cancel correction
+                  </button>
+                )}
+                <button className="done" type="submit" disabled={!memoryDraft.trim()}>
+                  {editingMemoryId ? "Save correction" : "Add memory"}
+                </button>
+              </div>
+            </form>
+
+            {memoryError && <p className="memory-error">{memoryError}</p>}
+
+            <div className="memory-list">
+              {memories.length === 0 && !memoryError ? (
+                <p className="no-memories">No memories yet.</p>
+              ) : (
+                memories.map((memory) => (
+                  <article className="memory-card" key={memory.memory_id}>
+                    <div>
+                      <span>{memory.kind}</span>
+                      <time>{new Date(memory.created_at).toLocaleString()}</time>
+                    </div>
+                    <p>{memory.content}</p>
+                    <small>
+                      Source: {memory.source_type}
+                      {memory.conversation_id ? " / conversation" : ""}
+                    </small>
+                    <footer>
+                      <button onClick={() => beginCorrection(memory)}>Correct</button>
+                      <button onClick={() => void removeMemory(memory.memory_id)}>
+                        Delete
+                      </button>
+                    </footer>
+                  </article>
+                ))
+              )}
+            </div>
           </section>
         </div>
       )}

@@ -134,9 +134,17 @@ button {
 }
 
 .conversation-row .delete {
-  padding: 8px;
+  width: 30px;
+  padding: 8px 0;
   opacity: 0;
   color: #756f65;
+  font-size: 0;
+  text-align: center;
+}
+
+.conversation-row .delete::after {
+  content: "x";
+  font-size: 12px;
 }
 
 .conversation-row:hover .delete {
@@ -157,6 +165,11 @@ button {
   background: transparent;
   color: #aaa398;
   cursor: pointer;
+}
+
+.sidebar-footer > div {
+  display: flex;
+  gap: 12px;
 }
 
 .sidebar-footer span {
@@ -314,6 +327,56 @@ h1 {
   white-space: pre-wrap;
 }
 
+.remember-button {
+  display: block;
+  margin-top: 12px;
+  padding: 5px 8px;
+  border: 1px solid #373229;
+  border-radius: 6px;
+  background: transparent;
+  color: #8d8578;
+  cursor: pointer;
+  font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  font-size: 9px;
+  text-transform: uppercase;
+}
+
+.remember-button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.memory-citations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid #2b2822;
+}
+
+.memory-citations > span {
+  width: 100%;
+  color: #736c61;
+  font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  font-size: 9px;
+  text-transform: uppercase;
+}
+
+.memory-citations button {
+  max-width: 280px;
+  padding: 6px 8px;
+  overflow: hidden;
+  border: 1px solid #3b352b;
+  border-radius: 6px;
+  background: #1c1915;
+  color: #a99b7d;
+  cursor: pointer;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .message.user .message-content {
   color: #a9a39a;
 }
@@ -375,7 +438,9 @@ h1 {
   background: #c9b98f;
   color: #1b1813;
   cursor: pointer;
-  font-size: 20px;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
 }
 
 .send:disabled {
@@ -384,7 +449,9 @@ h1 {
 }
 
 .send.stop {
-  font-size: 11px;
+  width: 42px;
+  right: 8px;
+  font-size: 8px;
 }
 
 .composer > p {
@@ -412,6 +479,13 @@ h1 {
   border-radius: 14px;
   background: #191714;
   box-shadow: 0 24px 90px #000;
+}
+
+.memory-modal {
+  display: flex;
+  width: min(680px, 100%);
+  max-height: min(780px, calc(100vh - 40px));
+  flex-direction: column;
 }
 
 .modal-heading {
@@ -480,6 +554,114 @@ h1 {
   font-weight: 700;
 }
 
+.memory-form {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 10px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid #302c25;
+}
+
+.memory-form select,
+.memory-form textarea {
+  margin: 0;
+}
+
+.memory-form-actions {
+  display: flex;
+  grid-column: 2;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.memory-form-actions button {
+  width: auto;
+  padding: 9px 12px;
+  border: 1px solid #3a352c;
+  border-radius: 7px;
+  background: transparent;
+  color: #9a9286;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.memory-form-actions .done {
+  border: 0;
+  background: #c4b58f;
+  color: #1b1814;
+}
+
+.memory-form-actions .done:disabled {
+  opacity: 0.4;
+}
+
+.memory-error {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border: 1px solid #5c3932;
+  border-radius: 7px;
+  background: #281a17;
+  color: #cf9185;
+  font-size: 12px;
+}
+
+.memory-list {
+  margin-top: 18px;
+  overflow-y: auto;
+}
+
+.no-memories {
+  padding: 34px 0;
+  color: #777066;
+  text-align: center;
+}
+
+.memory-card {
+  padding: 16px 0;
+  border-bottom: 1px solid #2c2923;
+}
+
+.memory-card > div,
+.memory-card footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.memory-card span,
+.memory-card time,
+.memory-card small {
+  color: #746d62;
+  font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  font-size: 9px;
+}
+
+.memory-card span {
+  color: #ae9e7d;
+  text-transform: uppercase;
+}
+
+.memory-card p {
+  margin: 10px 0 8px;
+  color: #d0c9bd;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.memory-card footer {
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.memory-card footer button {
+  border: 0;
+  background: transparent;
+  color: #8b8377;
+  cursor: pointer;
+  font-size: 10px;
+}
+
 @media (max-width: 760px) {
   .shell {
     grid-template-columns: 1fr;
@@ -504,5 +686,13 @@ h1 {
   .future-tools {
     flex-wrap: wrap;
     justify-content: center;
+  }
+
+  .memory-form {
+    grid-template-columns: 1fr;
+  }
+
+  .memory-form-actions {
+    grid-column: 1;
   }
 }
