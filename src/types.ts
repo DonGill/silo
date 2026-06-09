@@ -6,6 +6,20 @@ export type Message = {
   content: string;
   createdAt: string;
   memories?: Memory[];
+  reasoning?: string;
+  thinkingDurationMs?: number;
+  metrics?: TurnMetrics;
+};
+
+export type TurnMetrics = {
+  promptTokens: number;
+  promptMs: number;
+  promptTokensPerSecond: number;
+  generatedTokens: number;
+  generationMs: number;
+  generationTokensPerSecond: number;
+  totalTokens: number;
+  contextWindow: number;
 };
 
 export type Conversation = {

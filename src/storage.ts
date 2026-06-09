@@ -6,7 +6,7 @@ const settingsKey = "silo.settings.v1";
 export const defaultSettings: Settings = {
   model: "",
   systemPrompt: "You are a thoughtful, capable personal assistant.",
-  temperature: 0.7,
+  temperature: 1.0,
 };
 
 export function loadConversations(): Conversation[] {

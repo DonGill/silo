@@ -1,4 +1,10 @@
-import type { Memory, MemoryKind, Message, Settings } from "./types";
+import type {
+  Memory,
+  MemoryKind,
+  Message,
+  Settings,
+  TurnMetrics,
+} from "./types";
 
 type ModelList = {
   data?: Array<{ id: string }>;
@@ -12,6 +18,7 @@ type Health = {
   connected: boolean;
   memoryConnected?: boolean;
   apiVersion?: number;
+  contextWindow?: number;
 };
 
 export async function getHealth(): Promise<Health> {
@@ -35,8 +42,13 @@ export async function listModels(): Promise<string[]> {
 export async function streamChat(
   messages: Message[],
   settings: Settings,
-  onToken: (token: string) => void,
-  onMemories: (memories: Memory[]) => void,
+  handlers: {
+    onToken: (token: string) => void;
+    onReasoning: (token: string) => void;
+    onMemories: (memories: Memory[]) => void;
+    onMetrics: (metrics: Omit<TurnMetrics, "contextWindow">) => void;
+    onContextWindow: (contextWindow: number) => void;
+  },
   signal: AbortSignal,
 ): Promise<void> {
   const response = await fetch("/api/chat", {
@@ -82,14 +94,57 @@ export async function streamChat(
         const event = JSON.parse(data) as {
           type?: string;
           memories?: Memory[];
-          choices?: Array<{ delta?: { content?: string } }>;
+          contextWindow?: number;
+          choices?: Array<{
+            delta?: {
+              content?: string;
+              reasoning?: string;
+              reasoning_content?: string;
+            };
+          }>;
+          usage?: {
+            prompt_tokens?: number;
+            completion_tokens?: number;
+            total_tokens?: number;
+          };
+          timings?: {
+            prompt_n?: number;
+            prompt_ms?: number;
+            prompt_per_second?: number;
+            predicted_n?: number;
+            predicted_ms?: number;
+            predicted_per_second?: number;
+          };
         };
         if (event.type === "memories") {
-          onMemories(event.memories ?? []);
+          handlers.onMemories(event.memories ?? []);
           continue;
         }
+        if (event.type === "runtime") {
+          if (typeof event.contextWindow === "number") {
+            handlers.onContextWindow(event.contextWindow);
+          }
+          continue;
+        }
+        const reasoning =
+          event.choices?.[0]?.delta?.reasoning_content ??
+          event.choices?.[0]?.delta?.reasoning;
+        if (reasoning) handlers.onReasoning(reasoning);
         const token = event.choices?.[0]?.delta?.content;
-        if (token) onToken(token);
+        if (token) handlers.onToken(token);
+        if (event.usage && event.timings) {
+          handlers.onMetrics({
+            promptTokens:
+              event.usage.prompt_tokens ?? event.timings.prompt_n ?? 0,
+            promptMs: event.timings.prompt_ms ?? 0,
+            promptTokensPerSecond: event.timings.prompt_per_second ?? 0,
+            generatedTokens:
+              event.usage.completion_tokens ?? event.timings.predicted_n ?? 0,
+            generationMs: event.timings.predicted_ms ?? 0,
+            generationTokensPerSecond: event.timings.predicted_per_second ?? 0,
+            totalTokens: event.usage.total_tokens ?? 0,
+          });
+        }
       } catch {
         // Ignore malformed or provider-specific SSE events.
       }

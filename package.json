@@ -8,13 +8,16 @@
     "dev:api": "tsx watch server/index.ts",
     "dev:web": "vite",
     "build": "tsc -b && vite build && tsc -p server/tsconfig.json",
-    "start": "node server-dist/index.js",
+    "start": "node server-dist/index.js --serve-web",
     "typecheck": "tsc -b --pretty false && tsc -p server/tsconfig.json --pretty false"
   },
   "dependencies": {
     "express": "^5.1.0",
+    "highlight.js": "^11.11.1",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@types/express": "^5.0.3",

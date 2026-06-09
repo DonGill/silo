@@ -1,4 +1,32 @@
-import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  FormEvent,
+  KeyboardEvent,
+  ReactElement,
+  ReactNode,
+  isValidElement,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import ReactMarkdown from "react-markdown";
+import highlight from "highlight.js/lib/core";
+import bash from "highlight.js/lib/languages/bash";
+import cpp from "highlight.js/lib/languages/cpp";
+import csharp from "highlight.js/lib/languages/csharp";
+import css from "highlight.js/lib/languages/css";
+import go from "highlight.js/lib/languages/go";
+import java from "highlight.js/lib/languages/java";
+import javascript from "highlight.js/lib/languages/javascript";
+import json from "highlight.js/lib/languages/json";
+import markdown from "highlight.js/lib/languages/markdown";
+import powershell from "highlight.js/lib/languages/powershell";
+import python from "highlight.js/lib/languages/python";
+import rust from "highlight.js/lib/languages/rust";
+import sql from "highlight.js/lib/languages/sql";
+import typescript from "highlight.js/lib/languages/typescript";
+import xml from "highlight.js/lib/languages/xml";
+import remarkGfm from "remark-gfm";
 import {
   createMemory,
   deleteMemory,
@@ -15,6 +43,41 @@ import {
   saveSettings,
 } from "./storage";
 import type { Conversation, Memory, MemoryKind, Message, Settings } from "./types";
+
+const markdownLanguages = {
+  bash,
+  cpp,
+  csharp,
+  css,
+  go,
+  java,
+  javascript,
+  json,
+  markdown,
+  powershell,
+  python,
+  rust,
+  sql,
+  typescript,
+  xml,
+};
+
+for (const [name, language] of Object.entries(markdownLanguages)) {
+  highlight.registerLanguage(name, language);
+}
+
+const markdownLanguageAliases: Record<string, string> = {
+  "c#": "csharp",
+  cs: "csharp",
+  html: "xml",
+  js: "javascript",
+  jsx: "javascript",
+  ps1: "powershell",
+  sh: "bash",
+  svg: "xml",
+  ts: "typescript",
+  tsx: "typescript",
+};
 
 function createConversation(): Conversation {
   const now = new Date().toISOString();
@@ -42,6 +105,7 @@ export default function App() {
   const [editingMemoryId, setEditingMemoryId] = useState("");
   const [memoryError, setMemoryError] = useState("");
   const [status, setStatus] = useState("Connecting...");
+  const [contextWindow, setContextWindow] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -60,6 +124,7 @@ export default function App() {
     Promise.all([getHealth(), listModels()])
       .then(([health, availableModels]) => {
         setModels(availableModels);
+        if (health.contextWindow) setContextWindow(health.contextWindow);
         setSettings((current) => ({
           ...current,
           model: current.model || availableModels[0] || "",
@@ -146,41 +211,69 @@ export default function App() {
 
     const controller = new AbortController();
     abortRef.current = controller;
+    let activeContextWindow = contextWindow;
+    let thinkingStartedAt = 0;
+    let thinkingDurationRecorded = false;
+
+    function updateAssistant(
+      update: (message: Message) => Message,
+    ) {
+      setConversations((current) =>
+        current.map((item) =>
+          item.id === conversation!.id
+            ? {
+                ...item,
+                messages: item.messages.map((message) =>
+                  message.id === assistantMessage.id ? update(message) : message,
+                ),
+              }
+            : item,
+        ),
+      );
+    }
+
+    function finishThinking() {
+      if (!thinkingStartedAt || thinkingDurationRecorded) return;
+      thinkingDurationRecorded = true;
+      const thinkingDurationMs = performance.now() - thinkingStartedAt;
+      updateAssistant((message) => ({ ...message, thinkingDurationMs }));
+    }
+
     try {
       await streamChat(
         requestMessages,
         settings,
-        (token) => {
-          setConversations((current) =>
-            current.map((item) =>
-              item.id === conversation!.id
-                ? {
-                    ...item,
-                    messages: item.messages.map((message) =>
-                      message.id === assistantMessage.id
-                        ? { ...message, content: message.content + token }
-                        : message,
-                    ),
-                  }
-                : item,
-            ),
-          );
-        },
-        (retrievedMemories) => {
-          setConversations((current) =>
-            current.map((item) =>
-              item.id === conversation!.id
-                ? {
-                    ...item,
-                    messages: item.messages.map((message) =>
-                      message.id === assistantMessage.id
-                        ? { ...message, memories: retrievedMemories }
-                        : message,
-                    ),
-                  }
-                : item,
-            ),
-          );
+        {
+          onToken: (token) => {
+            finishThinking();
+            updateAssistant((message) => ({
+              ...message,
+              content: message.content + token,
+            }));
+          },
+          onReasoning: (token) => {
+            if (!thinkingStartedAt) thinkingStartedAt = performance.now();
+            updateAssistant((message) => ({
+              ...message,
+              reasoning: (message.reasoning ?? "") + token,
+            }));
+          },
+          onMemories: (retrievedMemories) => {
+            updateAssistant((message) => ({
+              ...message,
+              memories: retrievedMemories,
+            }));
+          },
+          onMetrics: (metrics) => {
+            updateAssistant((message) => ({
+              ...message,
+              metrics: { ...metrics, contextWindow: activeContextWindow },
+            }));
+          },
+          onContextWindow: (runtimeContextWindow) => {
+            activeContextWindow = runtimeContextWindow;
+            setContextWindow(runtimeContextWindow);
+          },
         },
         controller.signal,
       );
@@ -203,6 +296,7 @@ export default function App() {
         );
       }
     } finally {
+      finishThinking();
       abortRef.current = null;
       setIsStreaming(false);
     }
@@ -351,13 +445,32 @@ export default function App() {
               </div>
             </div>
           ) : (
-            active.messages.map((message) => (
+            active.messages.map((message, index) => (
               <article className={`message ${message.role}`} key={message.id}>
                 <div className="message-label">
                   {message.role === "user" ? "You" : "Silo"}
                 </div>
                 <div className="message-content">
-                  {message.content || <span className="typing">Thinking</span>}
+                  {message.role === "assistant" && (
+                    <ThinkingPanel
+                      reasoning={message.reasoning ?? ""}
+                      isThinking={
+                        isStreaming &&
+                        index === active.messages.length - 1 &&
+                        message.thinkingDurationMs === undefined
+                      }
+                      durationMs={message.thinkingDurationMs}
+                    />
+                  )}
+                  {message.content ? (
+                    message.role === "assistant" ? (
+                      <MarkdownResponse content={message.content} />
+                    ) : (
+                      message.content
+                    )
+                  ) : message.role === "assistant" && !message.reasoning ? (
+                    <span className="typing">Thinking</span>
+                  ) : null}
                   {message.role === "user" && message.content && (
                     <button
                       className="remember-button"
@@ -387,6 +500,9 @@ export default function App() {
                         ))}
                       </div>
                     )}
+                  {message.role === "assistant" && message.metrics && (
+                    <TurnMetrics metrics={message.metrics} />
+                  )}
                 </div>
               </article>
             ))
@@ -576,4 +692,198 @@ export default function App() {
       )}
     </main>
   );
+}
+
+function MarkdownResponse({ content }: { content: string }) {
+  return (
+    <div className="markdown-response">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ children, ...props }) => (
+            <a {...props} target="_blank" rel="noreferrer">
+              {children}
+            </a>
+          ),
+          code: ({ className, children, ...props }) => (
+            <code className={className} {...props}>
+              {children}
+            </code>
+          ),
+          pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
+function MarkdownCodeBlock({ children }: { children?: ReactNode }) {
+  const [copied, setCopied] = useState(false);
+  const codeElement = getCodeElement(children);
+  const language =
+    codeElement?.props.className?.match(/(?:language-|lang-)([\w#+.-]+)/)?.[1] ??
+    "code";
+  const code = String(codeElement?.props.children ?? "").replace(/\n$/, "");
+  const highlightLanguage = markdownLanguageAliases[language] ?? language;
+  const highlightedCode = highlight.getLanguage(highlightLanguage)
+    ? highlight.highlight(code, { language: highlightLanguage }).value
+    : undefined;
+
+  async function copyCode() {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1_500);
+    } catch {
+      // Clipboard access may be unavailable outside a secure local context.
+    }
+  }
+
+  return (
+    <div className="code-block">
+      <div className="code-block-header">
+        <span>{language}</span>
+        <button type="button" onClick={() => void copyCode()}>
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <pre>
+        {highlightedCode ? (
+          <code
+            className={`hljs language-${language}`}
+            dangerouslySetInnerHTML={{ __html: highlightedCode }}
+          />
+        ) : (
+          children
+        )}
+      </pre>
+    </div>
+  );
+}
+
+function getCodeElement(
+  children: ReactNode,
+): ReactElement<{ className?: string; children?: ReactNode }> | undefined {
+  if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) {
+    return undefined;
+  }
+  return children;
+}
+
+function ThinkingPanel({
+  reasoning,
+  isThinking,
+  durationMs,
+}: {
+  reasoning: string;
+  isThinking: boolean;
+  durationMs?: number;
+}) {
+  const [open, setOpen] = useState(isThinking);
+
+  useEffect(() => {
+    setOpen(isThinking);
+  }, [isThinking]);
+
+  if (!reasoning) return null;
+
+  return (
+    <details
+      className="thinking-panel"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        <span>{isThinking ? "Thinking" : `Thought for ${formatDuration(durationMs)}`}</span>
+        {isThinking && <span className="thinking-live">Live</span>}
+      </summary>
+      <div>{reasoning}</div>
+    </details>
+  );
+}
+
+function TurnMetrics({ metrics }: { metrics: NonNullable<Message["metrics"]> }) {
+  const hasContextWindow = metrics.contextWindow > 0;
+  const contextPercent = hasContextWindow
+    ? Math.min(100, (metrics.totalTokens / metrics.contextWindow) * 100)
+    : 0;
+  const contextLevel =
+    contextPercent >= 90 ? "high" : contextPercent >= 66 ? "medium" : "low";
+
+  return (
+    <div className="turn-summary">
+      {hasContextWindow && (
+        <div
+          className={`context-meter ${contextLevel}`}
+          title={`${metrics.totalTokens.toLocaleString()} of ${metrics.contextWindow.toLocaleString()} context tokens`}
+        >
+          <div className="context-meter-label">
+            <span>Context</span>
+            <strong>
+              {contextPercent.toFixed(1)}% of {formatContextWindow(metrics.contextWindow)}
+            </strong>
+          </div>
+          <div className="context-track" aria-hidden="true">
+            <i style={{ width: `${contextPercent}%` }} />
+          </div>
+        </div>
+      )}
+
+      <div className="turn-metrics">
+        <details className="metric-detail">
+          <summary aria-label="Prompt processing metrics" title="Prompt processing">
+            <BookIcon />
+          </summary>
+          <div className="metric-popover">
+            <strong>Reading</strong>
+            <span>{metrics.promptTokens.toLocaleString()} prompt tokens</span>
+            <span>{formatDuration(metrics.promptMs)} processing time</span>
+            <span>{metrics.promptTokensPerSecond.toFixed(1)} tokens/s</span>
+          </div>
+        </details>
+
+        <details className="metric-detail">
+          <summary aria-label="Generation metrics" title="Generation">
+            <SparkIcon />
+          </summary>
+          <div className="metric-popover">
+            <strong>Generation</strong>
+            <span>{metrics.generatedTokens.toLocaleString()} generated tokens</span>
+            <span>{formatDuration(metrics.generationMs)} generation time</span>
+            <span>{metrics.generationTokensPerSecond.toFixed(1)} tokens/s</span>
+          </div>
+        </details>
+      </div>
+    </div>
+  );
+}
+
+function BookIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 5.5c2.8-.7 5.2-.1 8 1.7v12c-2.8-1.8-5.2-2.4-8-1.7v-12Zm16 0c-2.8-.7-5.2-.1-8 1.7v12c2.8-1.8 5.2-2.4 8-1.7v-12Z" />
+    </svg>
+  );
+}
+
+function SparkIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="m13 2-1.7 6.3L5 10l6.3 1.7L13 18l1.7-6.3L21 10l-6.3-1.7L13 2ZM6 15l-.7 2.3L3 18l2.3.7L6 21l.7-2.3L9 18l-2.3-.7L6 15Z" />
+    </svg>
+  );
+}
+
+function formatDuration(milliseconds?: number): string {
+  if (milliseconds === undefined) return "0s";
+  const seconds = milliseconds / 1000;
+  if (seconds < 1) return `${Math.round(milliseconds)}ms`;
+  return `${seconds.toFixed(seconds < 10 ? 2 : 1)}s`;
+}
+
+function formatContextWindow(tokens: number): string {
+  if (tokens >= 1000 && tokens % 1000 === 0) return `${tokens / 1000}K`;
+  return `${tokens.toLocaleString()} tokens`;
 }

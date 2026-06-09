@@ -2,11 +2,12 @@ import express from "express";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-
-type ChatMessage = {
-  role: "system" | "user" | "assistant";
-  content: string;
-};
+import {
+  addMemoryContext,
+  normalizeSystemMessages,
+  type ChatMessage,
+  type RetrievedMemory,
+} from "./chat-messages.js";
 
 type ChatRequest = {
   model?: string;
@@ -17,12 +18,14 @@ type ChatRequest = {
 
 const app = express();
 const port = Number(process.env.PORT ?? 3001);
+const serveWeb = process.argv.includes("--serve-web");
 const memoryPort = Number(process.env.SILO_MEMORY_PORT ?? 3002);
 const memoryBaseUrl = `http://127.0.0.1:${memoryPort}`;
 const llamaBaseUrl = (process.env.LLAMA_BASE_URL ?? "http://127.0.0.1:8080/v1").replace(
   /\/$/,
   "",
 );
+const llamaServerUrl = llamaBaseUrl.replace(/\/v1$/, "");
 const pythonCommand = process.env.SILO_PYTHON ?? "python";
 
 const memoryProcess = spawn(pythonCommand, ["-m", "silo.memory_server"], {
@@ -44,22 +47,28 @@ app.use(express.json({ limit: "1mb" }));
 
 app.get("/api/health", async (_request, response) => {
   try {
-    const upstream = await fetch(`${llamaBaseUrl}/models`, {
-      signal: AbortSignal.timeout(2_000),
-    });
+    const [upstream, contextWindow] = await Promise.all([
+      fetch(`${llamaBaseUrl}/models`, {
+        signal: AbortSignal.timeout(2_000),
+      }),
+      getContextWindow(),
+    ]);
     const memoryConnected = await memoryServiceIsReady();
     response.status(upstream.ok ? 200 : 502).json({
       connected: upstream.ok,
       memoryConnected,
       apiVersion: 2,
       llamaBaseUrl,
+      ...(contextWindow ? { contextWindow } : {}),
     });
   } catch {
+    const contextWindow = await getContextWindow();
     response.status(503).json({
       connected: false,
       memoryConnected: await memoryServiceIsReady(),
       apiVersion: 2,
       llamaBaseUrl,
+      ...(contextWindow ? { contextWindow } : {}),
     });
   }
 });
@@ -123,7 +132,9 @@ app.post("/api/chat", async (request, response) => {
 
   try {
     const memories = await retrieveMemories(body.messages);
-    const messages = addMemoryContext(body.messages, memories);
+    const messages = normalizeSystemMessages(
+      addMemoryContext(body.messages, memories),
+    );
     const upstream = await fetch(`${llamaBaseUrl}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -133,6 +144,8 @@ app.post("/api/chat", async (request, response) => {
         temperature: body.temperature ?? 0.7,
         ...(body.max_tokens ? { max_tokens: body.max_tokens } : {}),
         stream: true,
+        stream_options: { include_usage: true },
+        chat_template_kwargs: { enable_thinking: true },
       }),
       signal: controller.signal,
     });
@@ -149,6 +162,12 @@ app.post("/api/chat", async (request, response) => {
     response.setHeader("content-type", "text/event-stream; charset=utf-8");
     response.setHeader("cache-control", "no-cache, no-transform");
     response.setHeader("connection", "keep-alive");
+    const contextWindow = await getContextWindow();
+    if (contextWindow) {
+      response.write(
+        `data: ${JSON.stringify({ type: "runtime", contextWindow })}\n\n`,
+      );
+    }
     response.write(`data: ${JSON.stringify({ type: "memories", memories })}\n\n`);
 
     const reader = upstream.body.getReader();
@@ -172,12 +191,22 @@ app.all("/api/{*path}", (_request, response) => {
   response.status(404).json({ error: { message: "Unknown Silo API route" } });
 });
 
-const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
-const webDirectory = path.resolve(currentDirectory, "../web-dist");
-app.use(express.static(webDirectory));
-app.get("{*path}", (_request, response) => {
-  response.sendFile(path.join(webDirectory, "index.html"));
-});
+if (serveWeb) {
+  const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
+  const webDirectory = path.resolve(currentDirectory, "../web-dist");
+  app.use(express.static(webDirectory));
+  app.get("{*path}", (_request, response) => {
+    response.sendFile(path.join(webDirectory, "index.html"));
+  });
+} else {
+  app.get("{*path}", (_request, response) => {
+    response.status(404).json({
+      error: {
+        message: "Frontend is served by Vite at http://127.0.0.1:5173 in development.",
+      },
+    });
+  });
+}
 
 await waitForMemoryService();
 
@@ -222,17 +251,6 @@ async function proxyMemoryRequest(
     });
   }
 }
-
-type RetrievedMemory = {
-  memory_id: string;
-  content: string;
-  kind: string;
-  source_type: string;
-  source_id: string;
-  conversation_id: string;
-  created_at: string;
-  distance: number;
-};
 
 async function retrieveMemories(messages: ChatMessage[]): Promise<RetrievedMemory[]> {
   const latestUserMessage = [...messages]
@@ -281,34 +299,48 @@ async function memoryServiceIsReady(): Promise<boolean> {
   }
 }
 
-function addMemoryContext(
-  messages: ChatMessage[],
-  memories: RetrievedMemory[],
-): ChatMessage[] {
-  if (memories.length === 0) return messages;
-  const context = memories
-    .map(
-      (memory, index) =>
-        `[Memory ${index + 1}; id=${memory.memory_id}; kind=${memory.kind}]\n${memory.content}`,
-    )
-    .join("\n\n");
-  const instruction: ChatMessage = {
-    role: "system",
-    content:
-      "The following are user-controlled memories retrieved from the local Silo ledger. " +
-      "Use them only when relevant. Prefer newer explicit user statements if they conflict. " +
-      `Do not claim a memory is current when the conversation contradicts it.\n\n${context}`,
-  };
-
-  const lastUserIndex = messages.findLastIndex((message) => message.role === "user");
-  if (lastUserIndex < 0) return [...messages, instruction];
-  return [
-    ...messages.slice(0, lastUserIndex),
-    instruction,
-    ...messages.slice(lastUserIndex),
-  ];
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+async function getContextWindow(): Promise<number | undefined> {
+  const [propsContext, slotsContext] = await Promise.all([
+    getPropsContextWindow(),
+    getSlotsContextWindow(),
+  ]);
+  return propsContext ?? slotsContext;
+}
+
+async function getPropsContextWindow(): Promise<number | undefined> {
+  try {
+    const response = await fetch(`${llamaServerUrl}/props`, {
+      signal: AbortSignal.timeout(2_000),
+    });
+    if (!response.ok) return undefined;
+    const body = (await response.json()) as {
+      default_generation_settings?: { n_ctx?: number };
+    };
+    return positiveNumber(body.default_generation_settings?.n_ctx);
+  } catch {
+    return undefined;
+  }
+}
+
+async function getSlotsContextWindow(): Promise<number | undefined> {
+  try {
+    const response = await fetch(`${llamaServerUrl}/slots`, {
+      signal: AbortSignal.timeout(2_000),
+    });
+    if (!response.ok) return undefined;
+    const body = (await response.json()) as Array<{ n_ctx?: number }>;
+    return positiveNumber(body.find((slot) => slot.n_ctx)?.n_ctx);
+  } catch {
+    return undefined;
+  }
+}
+
+function positiveNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : undefined;
 }
