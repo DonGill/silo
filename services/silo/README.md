@@ -13,10 +13,10 @@ database and embedding model run locally. No API key is required.
 
 Python 3.11 or newer is required.
 
-Open PowerShell and move into the project directory:
+Open PowerShell and move into the service directory:
 
 ```powershell
-cd D:\local_git_folder\silo
+cd D:\local_git_folder\silo\services\silo
 ```
 
 Install Silo:

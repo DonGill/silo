@@ -104,7 +104,7 @@ export default function App() {
   const [memoryKind, setMemoryKind] = useState<MemoryKind>("fact");
   const [editingMemoryId, setEditingMemoryId] = useState("");
   const [memoryError, setMemoryError] = useState("");
-  const [status, setStatus] = useState("Connecting...");
+  const [modelStatus, setModelStatus] = useState("Connecting...");
   const [contextWindow, setContextWindow] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -121,28 +121,55 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    Promise.all([getHealth(), listModels()])
-      .then(([health, availableModels]) => {
-        setModels(availableModels);
-        if (health.contextWindow) setContextWindow(health.contextWindow);
-        setSettings((current) => ({
-          ...current,
-          model: current.model || availableModels[0] || "",
-        }));
-        if (health.apiVersion !== 2) {
-          setStatus("Restart Silo server");
-          setMemoryError(
-            "The Silo backend is out of date. Stop the running server and restart `npm.cmd run dev`.",
-          );
-        } else if (!health.memoryConnected) {
-          setStatus("Memory service offline");
-          setMemoryError("The local memory service did not start.");
-        } else {
-          setStatus(availableModels.length ? "Local model ready" : "No model loaded");
-        }
-      })
-      .catch(() => setStatus("llama.cpp offline"));
+    let cancelled = false;
+
+    async function refreshRuntime() {
+      const [healthResult, modelsResult] = await Promise.allSettled([
+        getHealth(),
+        listModels(),
+      ]);
+      if (cancelled) return;
+
+      const health =
+        healthResult.status === "fulfilled" ? healthResult.value : undefined;
+      const availableModels =
+        modelsResult.status === "fulfilled" ? modelsResult.value : [];
+
+      setModels(availableModels);
+      if (health?.contextWindow) setContextWindow(health.contextWindow);
+      setSettings((current) => ({
+        ...current,
+        model: availableModels.includes(current.model)
+          ? current.model
+          : availableModels[0] || "",
+      }));
+
+      if (!health?.connected) {
+        setModelStatus("llama.cpp offline");
+      } else if (health.apiVersion !== 2) {
+        setModelStatus("Restart Maui server");
+        setMemoryError(
+          "The Maui backend is out of date. Stop the running server and restart `npm.cmd run dev`.",
+        );
+      } else if (!availableModels.length) {
+        setModelStatus("No model loaded");
+      } else {
+        setModelStatus("Local model ready");
+      }
+
+      if (health && !health.memoryConnected) {
+        setMemoryError("The local memory service did not start.");
+      }
+    }
+
+    void refreshRuntime();
+    const runtimeTimer = window.setInterval(() => void refreshRuntime(), 5_000);
     void refreshMemories();
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(runtimeTimer);
+    };
   }, []);
 
   async function refreshMemories() {
@@ -378,9 +405,9 @@ export default function App() {
     <main className="shell">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark">S</div>
+          <div className="brand-mark">M</div>
           <div>
-            <strong>Silo</strong>
+            <strong>Maui</strong>
             <span>Local companion</span>
           </div>
         </div>
@@ -410,11 +437,7 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <div>
-            <button onClick={() => void openMemories()}>Memories</button>
-            <button onClick={() => setShowSettings(true)}>Settings</button>
-          </div>
-          <span className={status === "Local model ready" ? "online" : ""}>{status}</span>
+          <button onClick={() => void openMemories()}>Memories</button>
         </div>
       </aside>
 
@@ -424,8 +447,32 @@ export default function App() {
             <p className="eyebrow">PRIVATE / ON DEVICE</p>
             <h1>{active?.title ?? "What are we thinking about?"}</h1>
           </div>
-          <button className="settings-button" onClick={() => setShowSettings(true)}>
-            {settings.model || "Choose model"}
+          <button
+            className={`settings-button ${
+              modelStatus === "Local model ready" ? "online" : ""
+            }`}
+            title={
+              modelStatus === "Local model ready"
+                ? `Using ${settings.model}`
+                : modelStatus
+            }
+            onClick={() => setShowSettings(true)}
+          >
+            <span className="model-status-dot" aria-hidden="true" />
+            <span className="model-button-copy">
+              <strong>
+                {modelStatus === "Local model ready" && settings.model
+                  ? settings.model
+                  : modelStatus}
+              </strong>
+              <small>
+                {modelStatus === "Local model ready"
+                  ? "Local model ready"
+                  : modelStatus === "No model loaded"
+                    ? "llama.cpp connected"
+                    : "Open model settings"}
+              </small>
+            </span>
           </button>
         </header>
 
@@ -448,7 +495,7 @@ export default function App() {
             active.messages.map((message, index) => (
               <article className={`message ${message.role}`} key={message.id}>
                 <div className="message-label">
-                  {message.role === "user" ? "You" : "Silo"}
+                  {message.role === "user" ? "You" : "Maui"}
                 </div>
                 <div className="message-content">
                   {message.role === "assistant" && (
@@ -514,7 +561,7 @@ export default function App() {
           <textarea
             aria-label="Message"
             placeholder={
-              settings.model ? "Message Silo..." : "Start llama.cpp to begin..."
+              settings.model ? "Message Maui..." : "Start llama.cpp to begin..."
             }
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
@@ -638,7 +685,7 @@ export default function App() {
               </select>
               <textarea
                 rows={3}
-                placeholder="Add something Silo should remember..."
+                placeholder="Add something Maui should remember..."
                 value={memoryDraft}
                 onChange={(event) => setMemoryDraft(event.target.value)}
               />

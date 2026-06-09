@@ -219,7 +219,7 @@ async function readJson<T>(response: Response, operation: string): Promise<T> {
       (contentType.includes("text/html") || detail.startsWith("<!doctype"));
     if (staleServer) {
       throw new Error(
-        "The Silo backend is out of date. Stop the running server and restart `npm.cmd run dev`.",
+        "The Maui backend is out of date. Stop the running server and restart `npm.cmd run dev`.",
       );
     }
     throw new Error(

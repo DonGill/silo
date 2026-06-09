@@ -21,6 +21,9 @@ const port = Number(process.env.PORT ?? 3001);
 const serveWeb = process.argv.includes("--serve-web");
 const memoryPort = Number(process.env.SILO_MEMORY_PORT ?? 3002);
 const memoryBaseUrl = `http://127.0.0.1:${memoryPort}`;
+const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
+const repositoryRoot = path.resolve(currentDirectory, "../../..");
+const siloDirectory = path.join(repositoryRoot, "services", "silo");
 const llamaBaseUrl = (process.env.LLAMA_BASE_URL ?? "http://127.0.0.1:8080/v1").replace(
   /\/$/,
   "",
@@ -29,12 +32,13 @@ const llamaServerUrl = llamaBaseUrl.replace(/\/v1$/, "");
 const pythonCommand = process.env.SILO_PYTHON ?? "python";
 
 const memoryProcess = spawn(pythonCommand, ["-m", "silo.memory_server"], {
-  cwd: process.cwd(),
+  cwd: siloDirectory,
   env: {
     ...process.env,
     SILO_MEMORY_HOST: "127.0.0.1",
     SILO_MEMORY_PORT: String(memoryPort),
-    SILO_DATABASE_DIR: process.env.SILO_DATABASE_DIR ?? ".chroma",
+    SILO_DATABASE_DIR:
+      process.env.SILO_DATABASE_DIR ?? path.join(repositoryRoot, ".chroma"),
   },
   stdio: ["ignore", "inherit", "inherit"],
 });
@@ -188,11 +192,10 @@ app.post("/api/chat", async (request, response) => {
 });
 
 app.all("/api/{*path}", (_request, response) => {
-  response.status(404).json({ error: { message: "Unknown Silo API route" } });
+  response.status(404).json({ error: { message: "Unknown Maui API route" } });
 });
 
 if (serveWeb) {
-  const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
   const webDirectory = path.resolve(currentDirectory, "../web-dist");
   app.use(express.static(webDirectory));
   app.get("{*path}", (_request, response) => {
@@ -211,7 +214,7 @@ if (serveWeb) {
 await waitForMemoryService();
 
 app.listen(port, "127.0.0.1", () => {
-  console.log(`Silo API listening at http://127.0.0.1:${port}`);
+  console.log(`Maui API listening at http://127.0.0.1:${port}`);
   console.log(`Using llama.cpp at ${llamaBaseUrl}`);
 });
 

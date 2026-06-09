@@ -1,6 +1,6 @@
-# Silo Chat
+# Maui
 
-Silo Chat is a local-first TypeScript interface for a llama.cpp server. The
+Maui is a local-first TypeScript interface for a llama.cpp server. The
 browser talks to a small Node API, and that API forwards OpenAI-compatible
 requests to llama.cpp. This keeps the model endpoint out of the UI and leaves a
 server-side boundary for memories, reminders, tools, and durable storage.
@@ -20,7 +20,8 @@ npm.cmd install
 npm.cmd run dev
 ```
 
-Open `http://127.0.0.1:5173`.
+Run the command from the repository root, then open
+`http://127.0.0.1:5173`.
 
 Restart `npm.cmd run dev` after pulling or building changes to the Node server.
 The browser UI can update from disk while an older Node process is still

@@ -154,7 +154,6 @@ button {
 .sidebar-footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding: 16px 6px 0;
   border-top: 1px solid #292620;
 }
@@ -165,32 +164,6 @@ button {
   background: transparent;
   color: #aaa398;
   cursor: pointer;
-}
-
-.sidebar-footer > div {
-  display: flex;
-  gap: 12px;
-}
-
-.sidebar-footer span {
-  color: #8c716c;
-  font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
-  font-size: 9px;
-  text-transform: uppercase;
-}
-
-.sidebar-footer span::before {
-  content: "";
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.sidebar-footer span.online {
-  color: #78927a;
 }
 
 .chat {
@@ -233,15 +206,57 @@ h1 {
 }
 
 .settings-button {
-  max-width: 280px;
+  display: flex;
+  max-width: 320px;
+  align-items: center;
+  gap: 9px;
   padding: 8px 12px;
-  overflow: hidden;
   border: 1px solid #332f28;
   border-radius: 7px;
   font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
-  font-size: 10px;
+  text-align: left;
+}
+
+.settings-button:hover {
+  border-color: #4a4439;
+  background: #1a1815;
+}
+
+.model-status-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #9b625b;
+}
+
+.settings-button.online .model-status-dot {
+  background: #75a47b;
+  box-shadow: 0 0 0 3px rgba(117, 164, 123, 0.1);
+}
+
+.model-button-copy {
+  min-width: 0;
+}
+
+.model-button-copy strong,
+.model-button-copy small {
+  display: block;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.model-button-copy strong {
+  color: #c8c1b5;
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.model-button-copy small {
+  margin-top: 2px;
+  color: #716b62;
+  font-size: 8px;
 }
 
 .messages {

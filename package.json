@@ -1,33 +1,16 @@
 {
-  "name": "silo-chat",
+  "name": "silo-monorepo",
   "private": true,
   "version": "0.1.0",
-  "type": "module",
+  "workspaces": [
+    "apps/*"
+  ],
   "scripts": {
-    "dev": "concurrently -k -n api,web -c blue,magenta \"npm:dev:api\" \"npm:dev:web\"",
-    "dev:api": "tsx watch server/index.ts",
-    "dev:web": "vite",
-    "build": "tsc -b && vite build && tsc -p server/tsconfig.json",
-    "start": "node server-dist/index.js --serve-web",
-    "typecheck": "tsc -b --pretty false && tsc -p server/tsconfig.json --pretty false"
-  },
-  "dependencies": {
-    "express": "^5.1.0",
-    "highlight.js": "^11.11.1",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1"
-  },
-  "devDependencies": {
-    "@types/express": "^5.0.3",
-    "@types/node": "^24.0.0",
-    "@types/react": "^19.1.8",
-    "@types/react-dom": "^19.1.6",
-    "@vitejs/plugin-react": "^4.6.0",
-    "concurrently": "^9.2.0",
-    "tsx": "^4.20.3",
-    "typescript": "^5.8.3",
-    "vite": "^7.0.0"
+    "dev": "npm run dev --workspace @silo/maui",
+    "build": "npm run build --workspace @silo/maui",
+    "start": "npm run start --workspace @silo/maui",
+    "typecheck": "npm run typecheck --workspace @silo/maui",
+    "test": "npm run test --workspace @silo/maui",
+    "test:silo": "python -m pytest services/silo/tests"
   }
 }
